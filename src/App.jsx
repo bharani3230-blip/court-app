@@ -361,6 +361,7 @@ function PeshiApp() {
   const NAV = [
     { key: "dashboard", label: "Dashboard" },
     { key: "causelist", label: "Cause List" },
+    { key: "calendar", label: "Calendar" },
     { key: "all", label: "All Cases" },
     { key: "clients", label: "Clients" },
   ];
@@ -426,6 +427,7 @@ function PeshiApp() {
           <Dashboard
             stats={stats}
             upcoming={upcoming}
+            todayHearings={causeListToday}
             onOpen={(id) => { setActiveId(id); setView("detail"); }}
             fontStack={fontStack}
           />
@@ -435,6 +437,14 @@ function PeshiApp() {
           <CauseList
             today={causeListToday}
             week={causeListWeek}
+            onOpen={(id) => { setActiveId(id); setView("detail"); }}
+            fontStack={fontStack}
+          />
+        )}
+
+        {view === "calendar" && (
+          <CalendarView
+            cases={cases}
             onOpen={(id) => { setActiveId(id); setView("detail"); }}
             fontStack={fontStack}
           />
@@ -510,7 +520,7 @@ function Card({ children, style }) {
   );
 }
 
-function Dashboard({ stats, upcoming, onOpen, fontStack }) {
+function Dashboard({ stats, upcoming, todayHearings, onOpen, fontStack }) {
   const nextFive = upcoming.slice(0, 5);
   return (
     <div className="space-y-6">
@@ -520,6 +530,32 @@ function Dashboard({ stats, upcoming, onOpen, fontStack }) {
         </h1>
         <p style={{ color: "#5B5646", fontSize: 14 }}>Here is where your docket stands today.</p>
       </div>
+
+      {todayHearings && todayHearings.length > 0 && (
+        <div
+          style={{ background: "#F3E7E5", border: "1px solid #D9B9B6", borderRadius: 4, padding: 14 }}
+          className="flex items-start gap-3"
+        >
+          <Clock size={18} color="#7A2E2E" style={{ marginTop: 2, flexShrink: 0 }} />
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14, color: "#7A2E2E" }}>
+              {todayHearings.length} {todayHearings.length === 1 ? "hearing" : "hearings"} today
+            </div>
+            <div className="mt-1 space-y-1">
+              {todayHearings.map((c) => (
+                <div
+                  key={c.id}
+                  onClick={() => onOpen(c.id)}
+                  style={{ fontSize: 13, color: "#5B3030", cursor: "pointer" }}
+                  className="hover:underline"
+                >
+                  {c.petitioner} vs {c.respondent} — {c.court}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <StatBlock label="Total cases" value={stats.total} />
@@ -568,6 +604,149 @@ function StatBlock({ label, value, color = "#1B2A4A" }) {
       <div style={{ fontSize: 26, fontWeight: 700, color, fontFamily: "'Source Serif 4', serif" }}>{value}</div>
       <div style={{ fontSize: 12, color: "#8A8578" }}>{label}</div>
     </Card>
+  );
+}
+
+function CalendarView({ cases, onOpen, fontStack }) {
+  const [cursor, setCursor] = useState(() => {
+    const d = new Date();
+    d.setDate(1);
+    return d;
+  });
+  const [selectedDate, setSelectedDate] = useState(null);
+
+  const year = cursor.getFullYear();
+  const month = cursor.getMonth();
+  const monthLabel = cursor.toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+
+  const hearingsByDate = useMemo(() => {
+    const map = {};
+    cases.forEach((c) => {
+      if (!c.nextHearing) return;
+      if (!map[c.nextHearing]) map[c.nextHearing] = [];
+      map[c.nextHearing].push(c);
+    });
+    return map;
+  }, [cases]);
+
+  const firstDayOfWeek = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDayOfWeek; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  function isoFor(day) {
+    return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  const todayIso = todayPlus(0);
+  const selectedCases = selectedDate ? hearingsByDate[selectedDate] || [] : [];
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 style={{ fontFamily: fontStack.display, fontSize: 24, fontWeight: 700, color: "#1B2A4A" }}>Calendar</h1>
+        <p style={{ color: "#5B5646", fontSize: 14 }}>Tap a date to see what's listed.</p>
+      </div>
+
+      <Card style={{ padding: 16 }}>
+        <div className="flex items-center justify-between mb-3">
+          <button
+            onClick={() => setCursor(new Date(year, month - 1, 1))}
+            style={{ color: "#1B2A4A" }}
+            className="px-2 py-1 text-sm font-medium"
+          >
+            ‹ Prev
+          </button>
+          <div style={{ fontWeight: 600, fontSize: 15, color: "#1B2A4A" }}>{monthLabel}</div>
+          <button
+            onClick={() => setCursor(new Date(year, month + 1, 1))}
+            style={{ color: "#1B2A4A" }}
+            className="px-2 py-1 text-sm font-medium"
+          >
+            Next ›
+          </button>
+        </div>
+
+        <div className="grid grid-cols-7 gap-1 text-center mb-1">
+          {["S", "M", "T", "W", "T", "F", "S"].map((d, i) => (
+            <div key={i} style={{ fontSize: 11, color: "#8A8578", fontWeight: 600 }}>{d}</div>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-7 gap-1">
+          {cells.map((day, i) => {
+            if (day === null) return <div key={i} />;
+            const iso = isoFor(day);
+            const count = (hearingsByDate[iso] || []).length;
+            const isToday = iso === todayIso;
+            const isSelected = iso === selectedDate;
+            return (
+              <button
+                key={i}
+                onClick={() => setSelectedDate(count > 0 ? iso : null)}
+                style={{
+                  aspectRatio: "1",
+                  borderRadius: 4,
+                  border: isToday ? "1.5px solid #B8860B" : "1px solid transparent",
+                  background: isSelected ? "#1B2A4A" : count > 0 ? "#F3E7E5" : "transparent",
+                  color: isSelected ? "#fff" : count > 0 ? "#7A2E2E" : "#2B2B28",
+                  fontSize: 13,
+                  fontWeight: count > 0 ? 700 : 400,
+                  cursor: count > 0 ? "pointer" : "default",
+                  position: "relative",
+                }}
+                className="flex items-center justify-center"
+              >
+                {day}
+                {count > 0 && (
+                  <span
+                    style={{
+                      position: "absolute",
+                      bottom: 2,
+                      right: 3,
+                      fontSize: 8,
+                      background: isSelected ? "#B8860B" : "#7A2E2E",
+                      color: "#fff",
+                      borderRadius: 6,
+                      minWidth: 10,
+                      padding: "0 2px",
+                      lineHeight: "10px",
+                    }}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </Card>
+
+      {selectedDate && (
+        <div>
+          <h2 style={{ fontWeight: 600, fontSize: 14, color: "#1B2A4A", marginBottom: 8 }}>
+            {fmtDate(selectedDate)}
+          </h2>
+          <Card>
+            {selectedCases.map((c, i) => (
+              <div
+                key={c.id}
+                onClick={() => onOpen(c.id)}
+                style={{ borderTop: i === 0 ? "none" : "1px solid #EEE9DC", cursor: "pointer" }}
+                className="p-3.5 flex items-center justify-between hover:bg-[#FAF8F2] transition"
+              >
+                <div className="min-w-0">
+                  <div style={{ fontWeight: 600, fontSize: 14 }} className="truncate">{c.petitioner} vs {c.respondent}</div>
+                  <div style={{ fontSize: 12, color: "#8A8578" }}>{c.court} · Before {c.judge}</div>
+                </div>
+                <StatusTag status={c.status} />
+              </div>
+            ))}
+          </Card>
+        </div>
+      )}
+    </div>
   );
 }
 
